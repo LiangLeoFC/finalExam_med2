@@ -1,11 +1,11 @@
 "use strict";
 /* ═══════════════ 数据 ═══════════════ */
 // QUIZ_BANKS: [{id, section, name, chapter, chapterName, questions:[{k,t,s,o,a,src,an,note,wrong,my}]}]
-// t: single/multiple/judge/fill  src: official/verified/ai/ai_unverified/unknown
+// t: single/multiple/judge/fill/essay  src: official/verified/ai/ai_unverified/unknown
 // an: 题库提供的解析
 
 const CHAPTERS = new Map(QUIZ_BANKS.map(bank=>[bank.chapter, bank.chapterName || bank.chapter]));
-const TYPE_LABEL = {single:"单选", multiple:"多选", judge:"判断", fill:"填空"};
+const TYPE_LABEL = {single:"单选", multiple:"多选", judge:"判断", fill:"填空", essay:"简答"};
 const SRC_LABEL = {official:["官方答案","fb-src-verified"], verified:["答案已验证","fb-src-verified"],
   ai:["AI推断","fb-src-ai"], ai_unverified:["AI推断·待核对","fb-src-unverified"],
   unknown:["答案未知","fb-src-unknown"]};
@@ -242,9 +242,8 @@ function renderQuestion(){
 
   let body = `<div class="q-meta">${meta}</div><div class="q-stem">${renderText(q.s)}</div>`;
 
-  // 作答区（无答案的题不可判分，只展示选项 + 查看参考信息）
-  const gradable = q.a != null;
-  if(!gradable){
+  // 简答题和无答案的题使用参考答案区。
+  if(!canAutoGrade(q)){
     if(q.o) body += optsHtml(q, false);
     body += `<div class="fill-reveal"><button class="btn-outline" onclick="revealFill(null,false)">查看参考信息</button></div>`;
   }
@@ -260,16 +259,11 @@ function renderQuestion(){
   // 即时判分模式：本题已答过则回显
   if(state.scoring==="instant" && currentRound().graded[q.k]!=null && state.batchSubmitted===false){
     const saved = currentRound().graded[q.k];
-    if(q.t==="single") gradeSingle(q, saved, true);
+    if(saved==="__revealed__") revealFill(q, true);
+    else if(q.t==="single") gradeSingle(q, saved, true);
     else if(q.t==="judge") renderJudgeFeedback(q, saved, true);
     else if(q.t==="multiple" && Array.isArray(saved)) renderMultiFeedback(q, saved, true);
-    else if(q.t==="fill"){
-      if(Array.isArray(saved)){
-        gradeFill(q, saved, true);   // 回显：填过的答案 + 对错
-      }else if(saved==="__revealed__"){
-        revealFill(q, true);         // 旧数据兼容（无答案题的参考信息）
-      }
-    }
+    else if(q.t==="fill" && Array.isArray(saved)) gradeFill(q, saved, true);
   }
 
   // 整组判分模式：回显已选/已填
@@ -539,10 +533,11 @@ function revealFill(q, silent){
   q = q || item.q;
   const area = document.querySelector(".fill-reveal");
   if(area){
-    area.innerHTML = `<div class="selfmark">
+    const canSelfMark = state.scoring==="instant" && currentRound().graded[q.k]==null;
+    area.innerHTML = canSelfMark ? `<div class="selfmark">
       <button class="btn-outline" style="border-color:var(--correct);color:var(--correct)" onclick="selfMark(true)">✓ 我答对了</button>
       <button class="btn-outline" style="border-color:var(--wrong);color:var(--wrong)" onclick="selfMark(false)">✗ 我答错了</button>
-    </div>`;
+    </div>` : "";
   }
   const fb = document.getElementById("feedback");
   fb.className = "feedback show ok";
@@ -558,22 +553,22 @@ function revealFill(q, silent){
 }
 function selfMark(correct){
   const item = cur(); if(!item) return;
-  if(currentRound().graded[item.q.k]!=null || state.batchSubmitted) return;
+  if(state.scoring!=="instant" || currentRound().graded[item.q.k]!=null) return;
   markAnswered(item.q, correct, "__revealed__");
+  revealFill(item.q, true);
   showToast(correct?"已记录：答对":"已加入错题本");
 }
 
 /* ═══════════════ 整组判分 ═══════════════ */
+function canAutoGrade(q){
+  return q.a!=null && (q.t==="single"||q.t==="multiple"||q.t==="judge"||q.t==="fill");
+}
 function updateSubmitBtn(){
   const btn = document.getElementById("btnSubmitAll");
   if(state.scoring!=="batch" || !state.list.length){ btn.style.display="none"; return; }
   btn.style.display = "";
   const answered = state.list.filter(({bankIdx,qIdx})=>{
     const a=state.answers[QUIZ_BANKS[bankIdx].questions[qIdx].k]; return Array.isArray(a)? a.some(x=>x && String(x).trim()) : a!=null;
-  }).length;
-  const total = state.list.filter(it=>{
-    const q=QUIZ_BANKS[it.bankIdx].questions[it.qIdx];
-    return (q.t==="single"||q.t==="multiple"||q.t==="judge"||q.t==="fill") && q.a!=null;
   }).length;
   btn.textContent = state.batchSubmitted ? "已提交" : `提交整组判分（已答 ${answered} 题）`;
   btn.disabled = state.batchSubmitted;
@@ -583,12 +578,11 @@ function submitAll(){
   let right=0, total=0, skipped=0;
   state.list.forEach(it=>{
     const q = QUIZ_BANKS[it.bankIdx].questions[it.qIdx];
-    const isFill = q.t==="fill";
-    if(!(isFill||q.t==="single"||q.t==="multiple"||q.t==="judge") || q.a==null){ skipped++; return; }
+    if(!canAutoGrade(q)){ skipped++; return; }
     total++;
     const ans = state.answers[q.k];
     let correct = false;
-    if(isFill){
+    if(q.t==="fill"){
       const user = Array.isArray(ans) ? ans : [];
       const correctArr = Array.isArray(q.a) ? q.a : [q.a];
       correct = correctArr.every((c,i)=>judgeBlank(user[i]||"", c));
@@ -614,7 +608,7 @@ function renderBatchResult(){
   const pct = total? Math.round(right/total*100) : 0;
   document.getElementById("batchScore").textContent = total? `${right} / ${total}` : "-";
   document.getElementById("batchDetail").textContent =
-    total? `正确率 ${pct}%${skipped?`，另有 ${skipped} 道无答案题未参与判分`:""}`
+    total? `正确率 ${pct}%${skipped?`，另有 ${skipped} 道题未参与自动判分`:""}`
          : "本组没有可自动判分的题目";
 
 }
@@ -767,7 +761,7 @@ document.addEventListener("keydown", (e)=>{
   const q = item.q;
   if(e.key==="ArrowLeft"){ goPrev(); e.preventDefault(); }
   else if(e.key==="ArrowRight"){ goNext(); e.preventDefault(); }
-  else if(e.key===" " && q.a==null){ revealFill(null,false); e.preventDefault(); }
+  else if(e.key===" " && !canAutoGrade(q)){ revealFill(null,false); e.preventDefault(); }
   else if(e.key==="Enter" && q.t==="multiple"){ confirmMulti(q.k); e.preventDefault(); }
   else if(/^[1-9a-eA-E]$/.test(e.key)){
     let v = null;
@@ -806,7 +800,7 @@ const AI_SESSION_KEY = "med2_ai_key";
 const AI_OPEN_KEY = "med2_ai_open";
 const AI_RATE_KEY = "med2_ai_rate";
 const aiConfigured = Boolean(window.AI_CONFIG?.ciphertext);
-const aiState = {quote:null, history:[], streaming:false, abort:null, key:null};
+const aiState = {quote:null, history:[], streaming:false, abort:null, key:null, rate:{}};
 
 /* ── 基础工具：base64 / 派生 / 解密 ── */
 function b64ToBytes(b64){
@@ -921,25 +915,32 @@ function aiToggleSettings(){
   el.style.display = el.style.display==="none" ? "block" : "none";
   if(el.style.display==="block"){ aiUsageTip(); aiRefreshLockUI(); }
 }
+function aiRateRecord(){
+  try{
+    const saved = JSON.parse(localStorage.getItem(AI_RATE_KEY));
+    if(saved && typeof saved==="object") return saved;
+  }catch(e){}
+  return aiState.rate;
+}
 function aiUsageTip(){
   const el = document.getElementById("aiUsageTip");
   if(!el) return;
-  const r = JSON.parse(localStorage.getItem(AI_RATE_KEY)||"{}");
+  const r = aiRateRecord();
   const today = new Date().toDateString();
   const used = (r.day===today ? r.count : 0) || 0;
   el.textContent = `模型 ${AI_MODEL} · 今日已用 ${used}/${AI_RATE.perDay} 次 · 限流 ${AI_RATE.perMin} 次/分钟`;
 }
 function aiRateOk(){
   const now = Date.now();
-  let r = {};
-  try{ r = JSON.parse(localStorage.getItem(AI_RATE_KEY)||"{}"); }catch(e){}
+  let r = aiRateRecord();
   const today = new Date().toDateString();
   if(r.day!==today) r = {day:today, count:0, ts:[]};
   r.ts = (r.ts||[]).filter(t=>now-t<60000);
   if(r.count>=AI_RATE.perDay){ showToast(`今日已达 ${AI_RATE.perDay} 次上限，明天再来`); return false; }
   if(r.ts.length>=AI_RATE.perMin){ showToast("太快了，歇 1 分钟再问"); return false; }
   r.count++; r.ts.push(now);
-  localStorage.setItem(AI_RATE_KEY, JSON.stringify(r));
+  aiState.rate = r;
+  try{ localStorage.setItem(AI_RATE_KEY, JSON.stringify(r)); }catch(e){}
   aiUsageTip();
   return true;
 }
