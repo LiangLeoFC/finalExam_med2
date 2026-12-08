@@ -112,7 +112,11 @@
     <div class="ai-lockbar-title">🔒 AI 需要密码解锁</div>
     <div class="ai-lockbar-row">
       <input id="aiLockPwd" type="password" placeholder="输入使用密码" autocomplete="off">
-      <button class="btn-primary" onclick="aiUnlockQuick()">解锁</button>
+      <div class="ai-lockbar-actions">
+        <button class="btn-primary" onclick="aiUnlockQuick()">解锁</button>
+        <button type="button" class="btn-outline ai-contact-trigger" aria-haspopup="dialog" aria-controls="aiContactDialog"
+          onclick="document.getElementById('aiContactDialog').showModal()">如需解锁请联系管理员</button>
+      </div>
     </div>
     <div class="ai-lockbar-tip" id="aiLockHint">不输密码也能正常刷题，只是用不了 AI</div>
   </div>
@@ -123,6 +127,16 @@
     <button id="aiSend" onclick="aiSend()">发送</button>
   </div>
 </aside>
+
+<dialog class="ai-contact-dialog" id="aiContactDialog" aria-labelledby="aiContactTitle">
+  <div class="ai-contact-head">
+    <h2 id="aiContactTitle">联系管理员</h2>
+    <form method="dialog">
+      <button class="ai-icon-btn" type="submit" aria-label="关闭" autofocus>✕</button>
+    </form>
+  </div>
+  <img src="img/ai-admin-wechat.jpg" width="888" height="1134" loading="lazy" alt="管理员微信二维码">
+</dialog>
 
 <div class="toast" id="toast"></div>
 
