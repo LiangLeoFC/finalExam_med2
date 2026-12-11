@@ -4,85 +4,109 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>基础医学概论（Ⅱ）刷题</title>
+<meta name="theme-color" content="#f4f5ef">
 <link rel="stylesheet" href="css/vendor/katex.min.css">
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
 <header class="topbar">
-  <span class="logo">基础医学概论（Ⅱ） · 刷题</span>
-  <nav class="nav">
-    <button id="navSingle" class="active" onclick="switchMode('single')">单一题库</button>
-    <button id="navAll" onclick="switchMode('all')">全部乱序</button>
-    <button id="navWrong" onclick="switchMode('wrong')">错题练习</button>
-    <button id="navFav" onclick="switchMode('fav')">收藏夹</button>
-  </nav>
+  <div class="topbar-inner">
+    <div class="logo"><span class="logo-mark" aria-hidden="true"></span>基础医学刷题网</div>
+    <nav class="nav" aria-label="练习模式">
+      <button id="navSingle" class="active" onclick="switchMode('single')">单一题库</button>
+      <button id="navAll" onclick="switchMode('all')">全部乱序</button>
+      <button id="navWrong" onclick="switchMode('wrong')">错题练习</button>
+      <button id="navFav" onclick="switchMode('fav')">收藏夹</button>
+    </nav>
+    <button id="aiFab" class="ai-fab" aria-controls="aiPanel" aria-expanded="false" onclick="aiTogglePanel()">✨ AI 助教</button>
+  </div>
 </header>
 
 <main class="main">
-  <!-- 模式栏 -->
-  <div class="card mode-bar" id="modeBar">
-    <div class="chapter-filter" id="chapterFilter"></div>
-    <div class="mode-bar-row">
-      <select id="bankSelect" aria-label="选择题库" onchange="onBankChange()"></select>
-      <button class="btn-outline" id="btnRestart" onclick="restartCurrent()">重新开始</button>
-      <button class="btn-primary" id="btnSubmitAll" onclick="submitAll()" style="display:none;">提交整组判分</button>
+  <section class="course-cover" aria-labelledby="courseTitle">
+    <div class="course-intro">
+      <h1 id="courseTitle">基础医学概论<span>（Ⅱ）</span></h1>
+      <p id="bankSummary"></p>
     </div>
-  </div>
-
-  <!-- 判分方式 -->
-  <div class="card scoring-toggle" id="scoringToggle">
-    <button id="scInstant" class="active" onclick="setScoring('instant')">即时判分</button>
-    <button id="scBatch" onclick="setScoring('batch')">整组判分</button>
-  </div>
-
-  <!-- 题卡 -->
-  <div class="card q-card" id="questionCard">
-    <div id="questionArea">
-      <div class="empty-state"><div class="empty-icon">📝</div><p>题库待导入</p></div>
-    </div>
-    <div class="bottom-nav" id="navButtons" style="display:none;">
-      <button id="btnPrev" onclick="goPrev()">← 上一题</button>
-      <div class="nav-status">
-        <span class="nav-progress" id="navProgress"></span>
-        <span class="nav-countdown" id="advanceCountdown" hidden></span>
+    <div class="course-progress">
+      <div class="course-progress-head"><span>总完成度</span><strong id="progressPercent">0%</strong></div>
+      <div class="progress-bar-outer" id="overallProgress" role="progressbar" aria-label="总完成度" aria-valuenow="0">
+        <div class="progress-bar-inner" id="progressBar"></div>
       </div>
-      <button id="btnNext" onclick="goNext()">下一题 →</button>
+      <p class="progress-label" id="progressLabel"></p>
     </div>
-  </div>
+  </section>
 
-  <!-- 整组判分结果 -->
-  <div class="card batch-result" id="batchResult">
-    <div class="score" id="batchScore"></div>
-    <p class="sub" id="batchDetail"></p>
-  </div>
+  <div class="study-layout">
+    <div class="practice">
+      <section class="card mode-bar" id="modeBar" aria-labelledby="modeHeading">
+        <h2 id="modeHeading">选择题库</h2>
+        <div class="chapter-filter" id="chapterFilter" aria-label="章节筛选"></div>
+        <select id="chapterSelect" aria-label="选择章节" onchange="setChapter(this.value)"></select>
+        <select id="bankSelect" aria-label="选择题库" onchange="onBankChange()"></select>
+      </section>
 
-  <!-- 侧栏 -->
-  <div class="sidebar">
-    <div class="card">
-      <h3>统计</h3>
-      <div class="stat-row"><span>总正确率</span><span class="val" id="statOverall">-</span></div>
-      <div class="stat-row"><span>总答题数</span><span class="val" id="statTotal">0</span></div>
-      <div class="stat-row"><span>错题本</span><span class="val bad" id="statWrongCount">0</span></div>
-      <div class="progress-bar-outer"><div class="progress-bar-inner" id="progressBar" style="width:0%"></div></div>
-      <p class="progress-label" id="progressLabel">完成度 0%</p>
+      <div class="practice-tools">
+        <div class="scoring-toggle" id="scoringToggle" role="group" aria-label="判分方式">
+          <button id="scInstant" class="active" onclick="setScoring('instant')">即时判分</button>
+          <button id="scBatch" onclick="setScoring('batch')">整组判分</button>
+        </div>
+        <button class="btn-outline" id="btnRestart" onclick="restartCurrent()">重新开始</button>
+        <button class="btn-primary" id="btnSubmitAll" onclick="submitAll()" hidden>提交整组判分</button>
+      </div>
+
+      <section class="card batch-result" id="batchResult" aria-label="整组成绩">
+        <strong class="score" id="batchScore"></strong>
+        <p class="sub" id="batchDetail"></p>
+      </section>
+
+      <section class="card q-card" id="questionCard" aria-label="当前题目">
+        <div class="question-position" id="questionPosition" hidden>
+          <span class="nav-progress" id="navProgress"></span>
+          <progress id="questionProgress" aria-label="本组位置"></progress>
+        </div>
+        <div id="questionArea">
+          <div class="empty-state"><p>题库待导入</p></div>
+        </div>
+        <div class="bottom-nav" id="navButtons" hidden>
+          <div class="review-controls" id="advanceControls" hidden>
+            <span class="nav-countdown" id="advanceCountdown"></span>
+            <button type="button" id="advanceToggle" onclick="toggleAutoAdvance()">暂停倒计时</button>
+          </div>
+          <div class="nav-actions">
+            <button class="btn-outline" id="btnPrev" onclick="goPrev()">← 上一题</button>
+            <button class="btn-primary" id="btnNext" onclick="goNext()">下一题 →</button>
+          </div>
+        </div>
+      </section>
     </div>
-    <div class="card">
-      <h3>各题库正确率</h3>
-      <div id="bankStats"></div>
-    </div>
-    <div class="card">
-      <h3>本站错题本</h3>
-      <p>收录你在本站答错过的题，重做答对后仍可复习。</p>
-      <div id="wrongList"><p style="font-size:13px;color:var(--text-sub);">暂无错题</p></div>
-    </div>
-    <div class="card">
-      <h3>设置</h3>
-      <button class="settings-btn" onclick="confirmReset('progress')">重置全部进度</button>
-      <button class="settings-btn danger" onclick="confirmReset('wrong')">重置本站错题本</button>
-    </div>
-    <div class="card notice-card">
-      <p>⚠️ <strong>数据提示</strong>：答题进度、错题本、收藏存储在浏览器本地（localStorage），不上传服务器。清除浏览器缓存、无痕模式、更换浏览器/电脑会导致数据丢失。</p>
-    </div>
+
+    <aside class="sidebar" aria-label="学习记录">
+      <section class="card study-stats" aria-labelledby="statsTitle">
+        <h2 id="statsTitle">学习记录</h2>
+        <dl class="stat-grid">
+          <div><dt>总正确率</dt><dd id="statOverall">–</dd></div>
+          <div><dt>总答题数</dt><dd id="statTotal">0</dd></div>
+        </dl>
+        <p class="storage-note">进度和收藏保存在当前浏览器</p>
+      </section>
+      <section class="card wrong-card" aria-labelledby="wrongTitle">
+        <div class="side-heading">
+          <h2 id="wrongTitle">错题本</h2>
+          <span class="wrong-count" id="statWrongCount" aria-label="错题数">0</span>
+        </div>
+        <div id="wrongList"></div>
+      </section>
+      <details class="card side-detail">
+        <summary>各题库正确率</summary>
+        <div id="bankStats"></div>
+      </details>
+      <details class="card side-detail">
+        <summary>练习设置</summary>
+        <button class="settings-btn" onclick="confirmReset('progress')">重置全部进度</button>
+        <button class="settings-btn danger" onclick="confirmReset('wrong')">重置本站错题本</button>
+      </details>
+    </aside>
   </div>
 </main>
 
@@ -90,8 +114,7 @@
 <button id="askFloat" class="ask-float" style="display:none">✨ 问 AI</button>
 
 <!-- AI 助教面板 -->
-<button id="aiFab" class="ai-fab" onclick="aiTogglePanel()">✨ AI 助教</button>
-<aside id="aiPanel" class="ai-panel">
+<aside id="aiPanel" class="ai-panel" aria-label="AI 助教" inert>
   <div class="ai-head">
     <span class="ai-title">✨ AI 助教</span>
     <button class="ai-icon-btn" id="aiSettingsButton" onclick="aiToggleSettings()" title="设置">⚙</button>

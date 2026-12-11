@@ -186,11 +186,16 @@ function renderChapterFilter(){
     const button = document.createElement("button");
     button.className = "chapter-btn";
     button.classList.toggle("active", state.chapter===id);
+    button.setAttribute("aria-pressed", state.chapter===id);
     button.textContent = label;
     button.onclick = ()=>setChapter(id);
     return button;
   }));
   el.style.display = chapters.length ? "" : "none";
+  const select = document.getElementById("chapterSelect");
+  select.replaceChildren(...chapters.map(([id,label])=>new Option(id==="all" ? "全部章节" : label,id)));
+  select.value = state.chapter;
+  select.disabled = !chapters.length;
 }
 function renderBankSelect(){
   const sel = document.getElementById("bankSelect");
@@ -219,30 +224,36 @@ function renderQuestion(){
   if(af) af.style.display = "none"; // 翻题后旧选区失效
   const area = document.getElementById("questionArea");
   const nav = document.getElementById("navButtons");
+  const position = document.getElementById("questionPosition");
+  for(const [id,mode] of [["scInstant","instant"],["scBatch","batch"]]){
+    const button = document.getElementById(id);
+    button.classList.toggle("active", state.scoring===mode);
+    button.setAttribute("aria-pressed", state.scoring===mode);
+  }
   renderBatchResult();
 
   const item = cur();
   if(autoAdvance && (!item || item.q.k!==autoAdvance.questionKey || currentRound()!==autoAdvance.round ||
     state.pos>=state.list.length-1)) stopAutoAdvance();
   document.getElementById("btnRestart").disabled = !item;
+  nav.hidden = position.hidden = !item;
   if(!item){
     const msg = !QUIZ_BANKS.length ? "题库待导入" :
-                state.mode==="wrong" ? "错题本是空的，太棒了 🎉" :
-                state.mode==="fav" ? "还没有收藏题目，点题卡右上角的 ☆ 收藏" : "请选择题库开始刷题";
-    area.innerHTML = `<div class="empty-state"><div class="empty-icon">📝</div><p>${msg}</p></div>`;
-    nav.style.display = "none";
+                state.mode==="wrong" ? "暂无错题。答错的题会自动收录在这里。" :
+                state.mode==="fav" ? "暂无收藏。点题卡右上角的星标即可收藏。" : "选择题库开始练习。";
+    area.innerHTML = `<div class="empty-state"><p>${msg}</p></div>`;
     updateSubmitBtn();
     return;
   }
-  nav.style.display = "flex";
   const q = item.q;
   const bank = QUIZ_BANKS[item.bankIdx];
 
   // 元信息行
   let meta = `<span class="q-type ${q.t}">${TYPE_LABEL[q.t]}</span>
     <span class="q-bankname">${escapeHtml(bank.section)} ${escapeHtml(bank.name)}</span>`;
-  if(aiConfigured) meta += `<button class="q-ask" onclick="aiAskCurrent()">✨ 问AI</button>`;
-  meta += `<button class="q-fav ${state.favs[q.k]?"on":""}" onclick="toggleFav('${q.k}')" title="收藏">${state.favs[q.k]?"★":"☆"}</button>`;
+  if(aiConfigured) meta += `<button class="q-ask" onclick="aiAskCurrent()">问 AI</button>`;
+  const favorite = !!state.favs[q.k];
+  meta += `<button class="q-fav ${favorite?"on":""}" onclick="toggleFav('${q.k}')" aria-label="收藏本题" aria-pressed="${favorite}">${favorite?"★":"☆"}</button>`;
 
   let body = `<div class="q-meta">${meta}</div><div class="q-stem">${renderText(q.s)}</div>`;
 
@@ -273,7 +284,7 @@ function renderQuestion(){
     }else{
       document.querySelectorAll(".opt").forEach(el=>{
         const v = el.getAttribute("data-v");
-        if(Array.isArray(sel) ? sel.includes(v) : sel===v) el.classList.add("selected");
+        setOptionSelected(el, Array.isArray(sel) ? sel.includes(v) : sel===v);
       });
     }
   }
@@ -282,15 +293,23 @@ function renderQuestion(){
   document.getElementById("btnPrev").disabled = state.pos<=0;
   document.getElementById("btnNext").disabled = state.pos>=state.list.length-1;
   document.getElementById("navProgress").textContent = `${state.pos+1} / ${state.list.length}`;
+  const progress = document.getElementById("questionProgress");
+  progress.max = state.list.length;
+  progress.value = state.pos+1;
   updateSubmitBtn();
+}
+
+function setOptionSelected(button, selected){
+  button.classList.toggle("selected", selected);
+  button.setAttribute("aria-pressed", selected);
 }
 
 function optsHtml(q, clickable){
   const letters = Object.keys(q.o||{});
   return `<div class="opts">` + letters.map((L)=>{
     const cls = "opt"+(clickable?"":" disabled");
-    return `<div class="${cls}" data-v="${L}" onclick="onOptClick('${q.k}','${L}')">
-      <span class="opt-letter">${L}</span><span class="opt-text">${renderText(q.o[L])}</span></div>`;
+    return `<button type="button" class="${cls}" data-v="${L}" aria-pressed="false" ${clickable?"":"disabled"} onclick="onOptClick('${q.k}','${L}')">
+      <span class="opt-letter">${L}</span><span class="opt-text">${renderText(q.o[L])}</span></button>`;
   }).join("") + `</div>`;
 }
 
@@ -299,8 +318,8 @@ function renderSingle(q){
 }
 function renderJudge(q){
   return `<div class="opts" style="flex-direction:row;gap:14px">
-    <div class="opt judge-opt" data-v="对" style="flex:1" onclick="onOptClick('${q.k}','对')">✓ 对</div>
-    <div class="opt judge-opt" data-v="错" style="flex:1" onclick="onOptClick('${q.k}','错')">✗ 错</div>
+    <button type="button" class="opt judge-opt" data-v="对" aria-pressed="false" style="flex:1" onclick="onOptClick('${q.k}','对')">✓ 对</button>
+    <button type="button" class="opt judge-opt" data-v="错" aria-pressed="false" style="flex:1" onclick="onOptClick('${q.k}','错')">✗ 错</button>
   </div>`;
 }
 function renderMultiple(q){
@@ -358,10 +377,10 @@ function onOptClick(qkey, v){
       const i = cur2.indexOf(v);
       if(i>=0) cur2.splice(i,1); else cur2.push(v);
       state.answers[qkey]=cur2;
-      document.querySelector(`.opt[data-v="${v}"]`).classList.toggle("selected");
+      setOptionSelected(document.querySelector(`.opt[data-v="${v}"]`), cur2.includes(v));
     }else{
       state.answers[qkey]=v;
-      document.querySelectorAll(".opt").forEach(el=>el.classList.toggle("selected", el.getAttribute("data-v")===v));
+      document.querySelectorAll(".opt").forEach(el=>setOptionSelected(el, el.dataset.v===v));
     }
     saveState(); updateSubmitBtn();
     return;
@@ -375,7 +394,7 @@ function onOptClick(qkey, v){
     if(i>=0) cur2.splice(i,1); else cur2.push(v);
     state.answers[qkey]=cur2;
     saveState();
-    document.querySelector(`.opt[data-v="${v}"]`).classList.toggle("selected");
+    setOptionSelected(document.querySelector(`.opt[data-v="${v}"]`), cur2.includes(v));
     return;
   }
   if(q.t==="single"){ gradeSingle(q, v, false); return; }
@@ -423,34 +442,38 @@ function feedbackHtml(q, correct){
   }
   return h + analysisHtml(q);
 }
-function showFeedback(q, correct){
+function showFeedback(q, correct, silent){
   const fb = document.getElementById("feedback");
-  fb.className = "feedback show "+(correct?"ok":"no");
+  fb.className = "feedback show "+(correct==null?"neutral":correct?"ok":"no");
   fb.innerHTML = feedbackHtml(q, correct);
+  if(!silent) scrollToReview();
 }
 
 function gradeSingle(q, picked, silent){
   const correct = picked===q.a;
   document.querySelectorAll(".opt").forEach(el=>{
     const v = el.getAttribute("data-v");
+    setOptionSelected(el, v===picked);
     el.classList.add("disabled");
+    el.disabled = true;
     if(v===q.a) el.classList.add("correct");
     else if(v===picked && picked!==q.a) el.classList.add("wrong");
-    else if(v===picked) el.classList.add("selected");
   });
   if(!silent) markAnswered(q, correct, picked);
-  showFeedback(q, picked==null ? null : correct);
+  showFeedback(q, picked==null ? null : correct, silent);
 }
 function renderJudgeFeedback(q, picked, silent){
   const correct = picked===q.a;
   document.querySelectorAll(".opt").forEach(el=>{
     const v = el.getAttribute("data-v");
+    setOptionSelected(el, v===picked);
     el.classList.add("disabled");
+    el.disabled = true;
     if(v===q.a) el.classList.add("correct");
     else if(v===picked) el.classList.add("wrong");
   });
   if(!silent) markAnswered(q, correct, picked);
-  showFeedback(q, picked==null ? null : correct);
+  showFeedback(q, picked==null ? null : correct, silent);
 }
 function renderMultiFeedback(q, selArr, silent){
   const picked = selArr.slice().sort().join("");
@@ -458,14 +481,16 @@ function renderMultiFeedback(q, selArr, silent){
   document.querySelectorAll(".opt").forEach(el=>{
     const v = el.getAttribute("data-v");
     el.classList.add("disabled");
+    el.disabled = true;
     const inAns = String(q.a).includes(v), inPick = selArr.includes(v);
+    setOptionSelected(el, inPick);
     if(inAns) el.classList.add("correct");
     if(inPick && !inAns) el.classList.add("wrong");
   });
   const btn = document.querySelector(".multi-actions");
   if(btn) btn.style.display="none";
   if(!silent) markAnswered(q, correct, selArr);
-  showFeedback(q, selArr.length ? correct : null);
+  showFeedback(q, selArr.length ? correct : null, silent);
 }
 
 /* ── 填空答案对比（宽松匹配：全半角/空格/标点/数值/括号别名/包含关系） ── */
@@ -524,7 +549,10 @@ function gradeFill(q, userArr, silent){
   h += analysisHtml(q);
   if(!allRight) h += `<div class="fb-override"><button class="btn-outline" onclick="overrideFill()" style="border-color:var(--correct);color:var(--correct)">我的答案也对（手动改判为对）</button></div>`;
   fb.innerHTML = h;
-  if(!silent) markAnswered(q, allRight, userArr);
+  if(!silent){
+    markAnswered(q, allRight, userArr);
+    scrollToReview();
+  }
 }
 function overrideFill(){
   const item = cur(); if(!item) return;
@@ -562,7 +590,10 @@ function revealFill(q, silent){
     h += `<div class="fb-my">你在学习通的答案：${escapeHtml(myText)}（被判错）</div>`;
   }
   fb.innerHTML = h + analysisHtml(q);
-  if(!silent && state.scoring==="instant") startAutoAdvance(q);
+  if(!silent){
+    if(state.scoring==="instant") startAutoAdvance(q);
+    scrollToReview();
+  }
 }
 function selfMark(correct){
   const item = cur(); if(!item) return;
@@ -578,8 +609,8 @@ function canAutoGrade(q){
 }
 function updateSubmitBtn(){
   const btn = document.getElementById("btnSubmitAll");
-  if(state.scoring!=="batch" || !state.list.length){ btn.style.display="none"; return; }
-  btn.style.display = "";
+  btn.hidden = state.scoring!=="batch" || !state.list.length;
+  if(btn.hidden) return;
   const answered = state.list.filter(({bankIdx,qIdx})=>{
     const a=state.answers[QUIZ_BANKS[bankIdx].questions[qIdx].k]; return Array.isArray(a)? a.some(x=>x && String(x).trim()) : a!=null;
   }).length;
@@ -642,9 +673,11 @@ function renderStats(){
   document.getElementById("statWrongCount").textContent = Object.keys(state.wrongBook).length;
   const total = QUIZ_BANKS.reduce((s,b)=>s+b.questions.length,0);
   const done = Object.keys(state.records).length;
-  const pct = total? Math.round(done/total*100):0;
+  const pct = total? Math.round(done/total*1000)/10:0;
   document.getElementById("progressBar").style.width = pct+"%";
-  document.getElementById("progressLabel").textContent = `完成度 ${pct}%（${done}/${total} 题）`;
+  document.getElementById("overallProgress").setAttribute("aria-valuenow", pct);
+  document.getElementById("progressPercent").textContent = pct+"%";
+  document.getElementById("progressLabel").textContent = `已完成 ${done} / ${total} 题`;
 
   // 各题库正确率
   const bs = document.getElementById("bankStats");
@@ -657,12 +690,12 @@ function renderStats(){
     });
     if(bt) html += `<div class="bank-stat"><span class="bs-name">${escapeHtml(b.section)} ${escapeHtml(b.name)}</span><span class="bs-val">${Math.round(bc/bt*100)}%</span></div>`;
   });
-  bs.innerHTML = html || `<p style="font-size:13px;color:var(--text-sub);">还没有答题记录</p>`;
+  bs.innerHTML = html || `<p class="side-empty">还没有答题记录</p>`;
 }
 function renderWrongList(){
   const el = document.getElementById("wrongList");
   const keys = Object.keys(state.wrongBook);
-  if(!keys.length){ el.innerHTML = `<p style="font-size:13px;color:var(--text-sub);">暂无错题</p>`; return; }
+  if(!keys.length){ el.innerHTML = `<p class="side-empty">答错的题会自动收录在这里。</p>`; return; }
   el.innerHTML = keys.slice(0,30).map(k=>{
     const f = findQuestion(k); if(!f) return "";
     const bank = QUIZ_BANKS[f.bankIdx];
@@ -696,28 +729,57 @@ function stopAutoAdvance(){
   if(!autoAdvance) return;
   clearTimeout(autoAdvance.timeout);
   autoAdvance = null;
-  document.getElementById("advanceCountdown").hidden = true;
+  document.getElementById("advanceControls").hidden = true;
 }
 
 function startAutoAdvance(q){
   if(autoAdvance || state.pos>=state.list.length-1) return;
-  const label = document.getElementById("advanceCountdown");
-  const timer = {questionKey:q.k, round:currentRound(), deadline:performance.now()+AUTO_ADVANCE_MS};
-  autoAdvance = timer;
-  function tick(){
-    if(autoAdvance!==timer) return;
-    const remaining = timer.deadline-performance.now();
-    if(remaining<=0){
-      stopAutoAdvance();
-      goNext();
-      document.getElementById("questionCard").scrollIntoView({block:"nearest"});
-      return;
-    }
-    label.textContent = `${Math.ceil(remaining/1000)} 秒后自动下一题`;
-    label.hidden = false;
-    timer.timeout = setTimeout(tick, Math.min(1000, remaining));
+  autoAdvance = {
+    questionKey:q.k,
+    round:currentRound(),
+    deadline:performance.now()+AUTO_ADVANCE_MS,
+    pausedRemaining:null
+  };
+  document.getElementById("advanceControls").hidden = false;
+  document.getElementById("advanceToggle").textContent = "暂停倒计时";
+  tickAutoAdvance(autoAdvance);
+}
+
+function tickAutoAdvance(timer){
+  if(autoAdvance!==timer || timer.pausedRemaining!=null) return;
+  const remaining = timer.deadline-performance.now();
+  if(remaining<=0){
+    stopAutoAdvance();
+    goNext();
+    return;
   }
-  tick();
+  const label = document.getElementById("advanceCountdown");
+  label.textContent = `${Math.ceil(remaining/1000)} 秒后自动下一题`;
+  timer.timeout = setTimeout(()=>tickAutoAdvance(timer),Math.min(1000,remaining));
+}
+
+function toggleAutoAdvance(){
+  const timer = autoAdvance;
+  if(!timer) return;
+  const button = document.getElementById("advanceToggle");
+  if(timer.pausedRemaining==null){
+    timer.pausedRemaining = Math.max(0,timer.deadline-performance.now());
+    clearTimeout(timer.timeout);
+    document.getElementById("advanceCountdown").textContent = "已暂停自动切题";
+    button.textContent = "继续倒计时";
+  }else{
+    timer.deadline = performance.now()+timer.pausedRemaining;
+    timer.pausedRemaining = null;
+    button.textContent = "暂停倒计时";
+    tickAutoAdvance(timer);
+  }
+}
+
+function scrollToReview(){
+  if(!window.matchMedia?.("(max-width:640px)").matches) return;
+  const controls = document.getElementById("advanceControls");
+  const target = controls.hidden ? document.getElementById("feedback") : controls;
+  target.scrollIntoView({block:"nearest"});
 }
 
 function savePosition(){
@@ -725,21 +787,23 @@ function savePosition(){
   state.positions[posKey]=state.pos;
   saveState();
 }
-function goPrev(){ if(state.pos>0){ state.pos--; savePosition(); renderQuestion(); } }
-function goNext(){ if(state.pos<state.list.length-1){ state.pos++; savePosition(); renderQuestion(); } }
+function moveQuestion(offset){
+  const next = state.pos+offset;
+  if(next<0 || next>=state.list.length) return;
+  state.pos = next;
+  savePosition();
+  renderQuestion();
+  document.getElementById("questionCard").scrollIntoView({block:"start"});
+}
+function goPrev(){ moveQuestion(-1); }
+function goNext(){ moveQuestion(1); }
 function switchMode(m){
   state.mode = m;
-  document.getElementById("modeBar").style.display = m==="single" ? "" : "none";
-  ["navSingle","navAll","navWrong","navFav"].forEach(id=>{
-    document.getElementById(id).className =
-      (id==="navSingle"&&m==="single")||(id==="navAll"&&m==="all")||
-      (id==="navWrong"&&m==="wrong")||(id==="navFav"&&m==="fav") ? "active":"";
-  });
   buildList(); saveState(); renderAll();
 }
 function setChapter(c){
   state.chapter = c;
-  renderChapterFilter(); renderBankSelect();
+  renderBankSelect();
   state.bankIndex = parseInt(document.getElementById("bankSelect").value)||0;
   buildList(); saveState(); renderAll();
 }
@@ -748,9 +812,8 @@ function onBankChange(){
   buildList(); saveState(); renderAll();
 }
 function setScoring(s){
+  if(state.scoring===s) return;
   state.scoring = s;
-  document.getElementById("scInstant").className = s==="instant"?"active":"";
-  document.getElementById("scBatch").className = s==="batch"?"active":"";
   buildList(); saveState(); renderQuestion();
 }
 function restartCurrent(){
@@ -797,8 +860,10 @@ function confirmReset(kind){
 
 /* ═══════════════ 键盘 ═══════════════ */
 document.addEventListener("keydown", (e)=>{
+  if(e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
   if(e.target.tagName==="INPUT"||e.target.tagName==="TEXTAREA"||e.target.tagName==="SELECT") return;
-  if(document.getElementById("modalOverlay").classList.contains("show")) return;
+  if(document.getElementById("modalOverlay").classList.contains("show") || e.target.closest?.("dialog,#aiPanel")) return;
+  if((e.key===" " || e.key==="Enter") && e.target.closest?.("button,summary,a")) return;
   const item = cur(); if(!item) return;
   const q = item.q;
   if(e.key==="ArrowLeft"){ goPrev(); e.preventDefault(); }
@@ -947,8 +1012,13 @@ function aiRestoreSession(){
 function aiTogglePanel(open){
   const panel = document.getElementById("aiPanel");
   const willOpen = (typeof open === "boolean") ? open : !panel.classList.contains("open");
+  const returnFocus = !willOpen && panel.contains(document.activeElement);
   panel.classList.toggle("open", willOpen);
+  panel.inert = !willOpen;
   document.body.classList.toggle("ai-docked", willOpen);
+  const fab = document.getElementById("aiFab");
+  fab.setAttribute("aria-expanded", willOpen);
+  if(returnFocus) fab.focus({preventScroll:true});
   try{ localStorage.setItem(AI_OPEN_KEY, willOpen ? "1" : "0"); }catch(e){}
   if(willOpen && aiConfigured){ aiUsageTip(); aiRefreshLockUI(); }
 }
@@ -1267,24 +1337,25 @@ document.getElementById("aiLockPwd").addEventListener("keydown", (e)=>{
 
 /* ═══════════════ 渲染入口 ═══════════════ */
 function renderAll(){
+  for(const [id,mode] of [["navSingle","single"],["navAll","all"],["navWrong","wrong"],["navFav","fav"]]){
+    const button = document.getElementById(id);
+    button.classList.toggle("active", state.mode===mode);
+    button.setAttribute("aria-pressed", state.mode===mode);
+  }
   renderChapterFilter();
-  document.getElementById("modeBar").style.display = state.mode==="single" ? "" : "none";
+  document.getElementById("modeBar").hidden = state.mode!=="single";
   renderBankSelect();
   renderQuestion();
   renderStats();
   renderWrongList();
-  document.getElementById("scInstant").className = state.scoring==="instant"?"active":"";
-  document.getElementById("scBatch").className = state.scoring==="batch"?"active":"";
 }
 
 function init(){
   loadState();
   renderBankSelect();
   buildList();
-  ["navSingle","navAll","navWrong","navFav"].forEach(id=>{
-    const m = id.replace("nav","").toLowerCase();
-    document.getElementById(id).className = (m===state.mode)?"active":"";
-  });
+  const total = QUIZ_BANKS.reduce((sum,bank)=>sum+bank.questions.length,0);
+  document.getElementById("bankSummary").textContent = `${CHAPTERS.size} 个章节 · ${QUIZ_BANKS.length} 组练习 · ${total} 道题`;
   startMath();
   if(aiConfigured) aiRestoreSession();
   else{
