@@ -42,7 +42,10 @@
     </div>
     <div class="bottom-nav" id="navButtons" style="display:none;">
       <button id="btnPrev" onclick="goPrev()">← 上一题</button>
-      <span class="nav-progress" id="navProgress"></span>
+      <div class="nav-status">
+        <span class="nav-progress" id="navProgress"></span>
+        <span class="nav-countdown" id="advanceCountdown" hidden></span>
+      </div>
       <button id="btnNext" onclick="goNext()">下一题 →</button>
     </div>
   </div>

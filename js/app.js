@@ -12,6 +12,8 @@ const SRC_LABEL = {official:["官方答案","fb-src-verified"], verified:["答�
 
 /* ═══════════════ 状态 ═══════════════ */
 const LS_KEY = "med2_quiz_v1";
+const AUTO_ADVANCE_MS = 30_000;
+let autoAdvance = null;
 let state = {
   mode:"single", chapter:"all", bankIndex:0, scoring:"instant",
   positions:{}, allOrder:null,
@@ -220,6 +222,8 @@ function renderQuestion(){
   renderBatchResult();
 
   const item = cur();
+  if(autoAdvance && (!item || item.q.k!==autoAdvance.questionKey || currentRound()!==autoAdvance.round ||
+    state.pos>=state.list.length-1)) stopAutoAdvance();
   document.getElementById("btnRestart").disabled = !item;
   if(!item){
     const msg = !QUIZ_BANKS.length ? "题库待导入" :
@@ -256,22 +260,16 @@ function renderQuestion(){
   body += `<div class="feedback" id="feedback"></div>`;
   area.innerHTML = body;
 
-  // 即时判分模式：本题已答过则回显
-  if(state.scoring==="instant" && currentRound().graded[q.k]!=null && state.batchSubmitted===false){
-    const saved = currentRound().graded[q.k];
-    if(saved==="__revealed__") revealFill(q, true);
-    else if(q.t==="single") gradeSingle(q, saved, true);
-    else if(q.t==="judge") renderJudgeFeedback(q, saved, true);
-    else if(q.t==="multiple" && Array.isArray(saved)) renderMultiFeedback(q, saved, true);
-    else if(q.t==="fill" && Array.isArray(saved)) gradeFill(q, saved, true);
-  }
-
-  // 整组判分模式：回显已选/已填
-  if(state.answers[q.k]!=null && currentRound().graded[q.k]==null){
+  const graded = currentRound().graded[q.k];
+  if(state.batchSubmitted){
+    renderSavedFeedback(q, state.answers[q.k]);
+    startAutoAdvance(q);
+  }else if(state.scoring==="instant" && graded!=null){
+    renderSavedFeedback(q, graded);
+  }else if(state.answers[q.k]!=null){
     const sel = state.answers[q.k];
     if(q.t==="fill" && Array.isArray(sel)){
       document.querySelectorAll(".fill-input").forEach((el,i)=>{ el.value = sel[i] || ""; });
-      if(state.batchSubmitted) gradeFill(q, sel, true);
     }else{
       document.querySelectorAll(".opt").forEach(el=>{
         const v = el.getAttribute("data-v");
@@ -397,19 +395,33 @@ function markAnswered(q, correct, userAns){
   markAnsweredSilent(q, correct, true);
   currentRound().graded[q.k]=userAns;
   saveState(); renderStats(); renderWrongList();
+  startAutoAdvance(q);
+}
+
+function renderSavedFeedback(q, answer){
+  if(!canAutoGrade(q) || answer==="__revealed__") revealFill(q, true);
+  else if(q.t==="single") gradeSingle(q, answer, true);
+  else if(q.t==="judge") renderJudgeFeedback(q, answer, true);
+  else if(q.t==="multiple") renderMultiFeedback(q, Array.isArray(answer) ? answer : [], true);
+  else if(q.t==="fill") gradeFill(q, Array.isArray(answer) ? answer : [], true);
+}
+
+function analysisHtml(q){
+  const analysis = q.an?.trim() || q.note?.trim();
+  return analysis ? `<div class="fb-analysis"><strong class="fb-analysis-title">本题解析</strong>${renderText(analysis)}</div>` : "";
 }
 
 function feedbackHtml(q, correct){
   const [srcLabel, srcCls] = SRC_LABEL[q.src]||SRC_LABEL.unknown;
-  let h = `<div class="fb-line1">${correct?"✅ 回答正确":"❌ 回答错误"}
+  const result = correct==null ? "未作答" : correct ? "✅ 回答正确" : "❌ 回答错误";
+  let h = `<div class="fb-line1">${result}
     <span class="fb-src ${srcCls}">${srcLabel}</span></div>
     <div class="fb-answer">正确答案：<b>${renderText(answerToText(q))}</b></div>`;
   if(q.my && q.wrong){
     const myText = Array.isArray(q.my)? q.my.join("；") : q.my;
     h += `<div class="fb-my">你在学习通的答案：${escapeHtml(myText)}（被判错）</div>`;
   }
-  if(q.note) h += `<div class="fb-note">💡 ${escapeHtml(q.note)}</div>`;
-  return h;
+  return h + analysisHtml(q);
 }
 function showFeedback(q, correct){
   const fb = document.getElementById("feedback");
@@ -427,7 +439,7 @@ function gradeSingle(q, picked, silent){
     else if(v===picked) el.classList.add("selected");
   });
   if(!silent) markAnswered(q, correct, picked);
-  showFeedback(q, correct);
+  showFeedback(q, picked==null ? null : correct);
 }
 function renderJudgeFeedback(q, picked, silent){
   const correct = picked===q.a;
@@ -438,7 +450,7 @@ function renderJudgeFeedback(q, picked, silent){
     else if(v===picked) el.classList.add("wrong");
   });
   if(!silent) markAnswered(q, correct, picked);
-  showFeedback(q, correct);
+  showFeedback(q, picked==null ? null : correct);
 }
 function renderMultiFeedback(q, selArr, silent){
   const picked = selArr.slice().sort().join("");
@@ -453,7 +465,7 @@ function renderMultiFeedback(q, selArr, silent){
   const btn = document.querySelector(".multi-actions");
   if(btn) btn.style.display="none";
   if(!silent) markAnswered(q, correct, selArr);
-  showFeedback(q, correct);
+  showFeedback(q, selArr.length ? correct : null);
 }
 
 /* ── 填空答案对比（宽松匹配：全半角/空格/标点/数值/括号别名/包含关系） ── */
@@ -496,7 +508,8 @@ function gradeFill(q, userArr, silent){
   const fb = document.getElementById("feedback");
   const [srcLabel, srcCls] = SRC_LABEL[q.src] || SRC_LABEL.unknown;
   fb.className = "feedback show " + (allRight ? "ok" : "no");
-  let h = `<div class="fb-line1">${allRight ? "✅ 全部答对" : "❌ 有错误"} <span class="fb-src ${srcCls}">${srcLabel}</span></div>`;
+  const result = !userArr.some(value=>String(value ?? "").trim()) ? "未作答" : allRight ? "✅ 全部答对" : "❌ 有错误";
+  let h = `<div class="fb-line1">${result} <span class="fb-src ${srcCls}">${srcLabel}</span></div>`;
   correctArr.forEach((c,i)=>{
     const ok = marks[i];
     const u = String(userArr[i]||"").trim();
@@ -508,7 +521,7 @@ function gradeFill(q, userArr, silent){
     const myText = Array.isArray(q.my) ? q.my.join("；") : q.my;
     h += `<div class="fb-my">你在学习通的答案：${escapeHtml(myText)}（被判错）</div>`;
   }
-  if(q.note) h += `<div class="fb-note">💡 ${escapeHtml(q.note)}</div>`;
+  h += analysisHtml(q);
   if(!allRight) h += `<div class="fb-override"><button class="btn-outline" onclick="overrideFill()" style="border-color:var(--correct);color:var(--correct)">我的答案也对（手动改判为对）</button></div>`;
   fb.innerHTML = h;
   if(!silent) markAnswered(q, allRight, userArr);
@@ -548,8 +561,8 @@ function revealFill(q, silent){
     const myText = Array.isArray(q.my)? q.my.join("；") : q.my;
     h += `<div class="fb-my">你在学习通的答案：${escapeHtml(myText)}（被判错）</div>`;
   }
-  if(q.note) h += `<div class="fb-note">💡 ${escapeHtml(q.note)}</div>`;
-  fb.innerHTML = h;
+  fb.innerHTML = h + analysisHtml(q);
+  if(!silent && state.scoring==="instant") startAutoAdvance(q);
 }
 function selfMark(correct){
   const item = cur(); if(!item) return;
@@ -574,7 +587,7 @@ function updateSubmitBtn(){
   btn.disabled = state.batchSubmitted;
 }
 function submitAll(){
-  if(state.batchSubmitted) return;
+  if(state.batchSubmitted || !state.list.length) return;
   let right=0, total=0, skipped=0;
   state.list.forEach(it=>{
     const q = QUIZ_BANKS[it.bankIdx].questions[it.qIdx];
@@ -596,9 +609,10 @@ function submitAll(){
   });
   currentRound().result = {right,total,skipped};
   currentRound().list = state.list.slice();
-  saveState(); renderStats(); renderWrongList();
+  state.pos = 0;
+  savePosition(); renderStats(); renderWrongList();
   renderQuestion();
-  document.getElementById("batchResult").scrollIntoView({behavior:"smooth"});
+  document.getElementById("questionCard").scrollIntoView({block:"nearest"});
 }
 function renderBatchResult(){
   const result = currentRound().result;
@@ -678,6 +692,34 @@ function toggleFav(qkey){
 }
 
 /* ═══════════════ 导航与模式 ═══════════════ */
+function stopAutoAdvance(){
+  if(!autoAdvance) return;
+  clearTimeout(autoAdvance.timeout);
+  autoAdvance = null;
+  document.getElementById("advanceCountdown").hidden = true;
+}
+
+function startAutoAdvance(q){
+  if(autoAdvance || state.pos>=state.list.length-1) return;
+  const label = document.getElementById("advanceCountdown");
+  const timer = {questionKey:q.k, round:currentRound(), deadline:performance.now()+AUTO_ADVANCE_MS};
+  autoAdvance = timer;
+  function tick(){
+    if(autoAdvance!==timer) return;
+    const remaining = timer.deadline-performance.now();
+    if(remaining<=0){
+      stopAutoAdvance();
+      goNext();
+      document.getElementById("questionCard").scrollIntoView({block:"nearest"});
+      return;
+    }
+    label.textContent = `${Math.ceil(remaining/1000)} 秒后自动下一题`;
+    label.hidden = false;
+    timer.timeout = setTimeout(tick, Math.min(1000, remaining));
+  }
+  tick();
+}
+
 function savePosition(){
   const posKey = roundKey();
   state.positions[posKey]=state.pos;
