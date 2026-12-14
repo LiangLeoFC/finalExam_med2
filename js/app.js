@@ -1,30 +1,46 @@
 "use strict";
 /* ═══════════════ 数据 ═══════════════ */
-// QUIZ_BANKS: [{id, section, name, chapter, chapterName, questions:[{k,t,s,o,a,src,an,note,wrong,my}]}]
-// t: single/multiple/judge/fill/essay  src: official/verified/ai/ai_unverified/unknown
+// 题库组：[{id, section, name, chapter, chapterName, questions:[{k,t,s,o,a,src,an,note,wrong,my}]}]
+// t: single/multiple/judge/fill/essay  src: official/verified/material/ai/ai_unverified/unknown
 // an: 题库提供的解析
 
-const CHAPTERS = new Map(QUIZ_BANKS.map(bank=>[bank.chapter, bank.chapterName || bank.chapter]));
+const BANK_MODULES = {
+  focus:{banks:QUIZ_BANKS,storage:"med2_quiz_v1"},
+  supplement:{banks:SUPPLEMENTAL_BANKS,storage:"med2_supplement_v1"}
+};
+const MODULE_KEY = "med2_bank_module";
+let activeModule = "focus", activeBanks, activeChapters, state;
 const TYPE_LABEL = {single:"单选", multiple:"多选", judge:"判断", fill:"填空", essay:"简答"};
 const SRC_LABEL = {official:["官方答案","fb-src-verified"], verified:["答案已验证","fb-src-verified"],
   ai:["AI推断","fb-src-ai"], ai_unverified:["AI推断·待核对","fb-src-unverified"],
-  unknown:["答案未知","fb-src-unknown"]};
+  material:["资料参考答案","fb-src-verified"], unknown:["答案待核对","fb-src-unknown"]};
 
 /* ═══════════════ 状态 ═══════════════ */
-const LS_KEY = "med2_quiz_v1";
 const AUTO_ADVANCE_MS = 30_000;
 let autoAdvance = null;
-let state = {
-  mode:"single", chapter:"all", bankIndex:0, scoring:"instant",
-  positions:{}, allOrder:null,
-  records:{},   // qkey -> {t:答题次数, c:正确次数}
-  wrongBook:{}, // qkey -> true
-  favs:{},      // qkey -> true
-  list:[], pos:0,
-  rounds:{},
-  get answers(){ return currentRound().answers; },
-  get batchSubmitted(){ return !!currentRound().result; }
-};
+function loadBankModule(module){
+  activeModule = module;
+  activeBanks = BANK_MODULES[module].banks;
+  activeChapters = new Map(activeBanks.map(bank=>[bank.chapter, bank.chapterName || bank.chapter]));
+  state = {
+    mode:"single", chapter:"all", bankIndex:0, scoring:"instant",
+    positions:{}, allOrder:null, records:{}, wrongBook:{}, favs:{}, list:[], pos:0, rounds:{},
+    get answers(){ return currentRound().answers; },
+    get batchSubmitted(){ return !!currentRound().result; }
+  };
+  loadState();
+  renderBankSelect();
+  buildList();
+}
+
+function switchBankModule(module){
+  if(!Object.hasOwn(BANK_MODULES,module) || module===activeModule) return;
+  saveState();
+  stopAutoAdvance();
+  loadBankModule(module);
+  try{ localStorage.setItem(MODULE_KEY,module); }catch(e){}
+  renderAll();
+}
 
 function groupKey(){
   return state.mode==="single" ? "single_"+state.bankIndex : state.mode;
@@ -37,15 +53,15 @@ function saveState(){
   const s = {mode:state.mode, chapter:state.chapter, bankIndex:state.bankIndex, scoring:state.scoring,
     rounds:state.rounds, positions:state.positions, allOrder:state.allOrder, records:state.records,
     wrongBookVersion:2, wrongBook:state.wrongBook, favs:state.favs};
-  try{ localStorage.setItem(LS_KEY, JSON.stringify(s)); }catch(e){}
+  try{ localStorage.setItem(BANK_MODULES[activeModule].storage,JSON.stringify(s)); }catch(e){}
 }
 function loadState(){
   try{
-    const raw = localStorage.getItem(LS_KEY);
+    const raw = localStorage.getItem(BANK_MODULES[activeModule].storage);
     if(!raw) return;
     const s = JSON.parse(raw);
     if(["single","all","wrong","fav"].includes(s.mode)) state.mode = s.mode;
-    if(CHAPTERS.has(s.chapter)) state.chapter = s.chapter;
+    if(activeChapters.has(s.chapter)) state.chapter = s.chapter;
     if(["instant","batch"].includes(s.scoring)) state.scoring = s.scoring;
     if(s.positions && typeof s.positions==="object") state.positions = s.positions;
     if(Array.isArray(s.allOrder)) state.allOrder = s.allOrder;
@@ -54,7 +70,7 @@ function loadState(){
     if(s.favs && typeof s.favs==="object") state.favs = s.favs;
     if(s.rounds) state.rounds = s.rounds;
     else {
-      QUIZ_BANKS.forEach((bank,i)=>bank.questions.forEach(q=>{
+      activeBanks.forEach((bank,i)=>bank.questions.forEach(q=>{
         const key = "_ans_"+q.k;
         if(state.positions[key]==null) return;
         const round = state.rounds["single_"+i+"_instant"] ??= {answers:{}, graded:{}};
@@ -69,7 +85,7 @@ function loadState(){
       delete state.rounds.wrong_instant;
     }
     const bi = parseInt(s.bankIndex);
-    if(bi>=0 && bi<QUIZ_BANKS.length) state.bankIndex = bi;
+    if(bi>=0 && bi<activeBanks.length) state.bankIndex = bi;
   }catch(e){}
 }
 
@@ -137,9 +153,9 @@ function answerToText(q){
   return String(q.a);
 }
 function findQuestion(qkey){
-  for(let bi=0; bi<QUIZ_BANKS.length; bi++)
-    for(let qi=0; qi<QUIZ_BANKS[bi].questions.length; qi++)
-      if(QUIZ_BANKS[bi].questions[qi].k===qkey) return {bankIdx:bi, qIdx:qi, q:QUIZ_BANKS[bi].questions[qi]};
+  for(let bi=0; bi<activeBanks.length; bi++)
+    for(let qi=0; qi<activeBanks[bi].questions.length; qi++)
+      if(activeBanks[bi].questions[qi].k===qkey) return {bankIdx:bi, qIdx:qi, q:activeBanks[bi].questions[qi]};
   return null;
 }
 function showToast(msg){
@@ -152,15 +168,15 @@ function showToast(msg){
 /* ═══════════════ 列表构建 ═══════════════ */
 function buildList(){
   if(state.mode==="single"){
-    const bank = QUIZ_BANKS[state.bankIndex];
+    const bank = activeBanks[state.bankIndex];
     state.list = bank ? bank.questions.map((q,i)=>({bankIdx:state.bankIndex, qIdx:i})) : [];
   }else if(state.mode==="all"){
-    const total = QUIZ_BANKS.reduce((s,b)=>s+b.questions.length,0);
+    const total = activeBanks.reduce((s,b)=>s+b.questions.length,0);
     const round = currentRound();
     round.order ??= state.allOrder;
     if(!round.order || round.order.length!==total){
       const flat=[];
-      QUIZ_BANKS.forEach((b,bi)=>b.questions.forEach((q,qi)=>flat.push({bankIdx:bi,qIdx:qi})));
+      activeBanks.forEach((b,bi)=>b.questions.forEach((q,qi)=>flat.push({bankIdx:bi,qIdx:qi})));
       round.order = shuffle(flat);
     }
     state.list = round.order;
@@ -181,7 +197,7 @@ function buildList(){
 /* ═══════════════ 渲染：模式栏 ═══════════════ */
 function renderChapterFilter(){
   const el = document.getElementById("chapterFilter");
-  const chapters = CHAPTERS.size ? [["all", "全部"], ...CHAPTERS] : [];
+  const chapters = activeChapters.size ? [["all", "全部"], ...activeChapters] : [];
   el.replaceChildren(...chapters.map(([id, label])=>{
     const button = document.createElement("button");
     button.className = "chapter-btn";
@@ -199,7 +215,7 @@ function renderChapterFilter(){
 }
 function renderBankSelect(){
   const sel = document.getElementById("bankSelect");
-  const opts = QUIZ_BANKS.map((b,i)=>({b,i})).filter(x=> state.chapter==="all" || x.b.chapter===state.chapter);
+  const opts = activeBanks.map((b,i)=>({b,i})).filter(x=> state.chapter==="all" || x.b.chapter===state.chapter);
   sel.disabled = !opts.length;
   sel.replaceChildren(...opts.map(({b,i})=>new Option(
     `${b.section} ${b.name}（${b.questions.length}题）`, String(i), false, i===state.bankIndex
@@ -216,7 +232,7 @@ function renderBankSelect(){
 function cur(){
   if(!state.list.length) return null;
   const it = state.list[state.pos];
-  return {q: QUIZ_BANKS[it.bankIdx].questions[it.qIdx], bankIdx: it.bankIdx, qIdx: it.qIdx};
+  return {q: activeBanks[it.bankIdx].questions[it.qIdx], bankIdx: it.bankIdx, qIdx: it.qIdx};
 }
 
 function renderQuestion(){
@@ -238,7 +254,7 @@ function renderQuestion(){
   document.getElementById("btnRestart").disabled = !item;
   nav.hidden = position.hidden = !item;
   if(!item){
-    const msg = !QUIZ_BANKS.length ? "题库待导入" :
+    const msg = !activeBanks.length ? "题库待导入" :
                 state.mode==="wrong" ? "暂无错题。答错的题会自动收录在这里。" :
                 state.mode==="fav" ? "暂无收藏。点题卡右上角的星标即可收藏。" : "选择题库开始练习。";
     area.innerHTML = `<div class="empty-state"><p>${msg}</p></div>`;
@@ -246,11 +262,12 @@ function renderQuestion(){
     return;
   }
   const q = item.q;
-  const bank = QUIZ_BANKS[item.bankIdx];
+  const bank = activeBanks[item.bankIdx];
 
   // 元信息行
-  let meta = `<span class="q-type ${q.t}">${TYPE_LABEL[q.t]}</span>
-    <span class="q-bankname">${escapeHtml(bank.section)} ${escapeHtml(bank.name)}</span>`;
+  const source = q.page ? ` · 资料第 ${q.page} 页 · 原题 ${escapeHtml(q.no)}` : "";
+  let meta = `<span class="q-type ${q.t}">${escapeHtml(q.label || TYPE_LABEL[q.t])}</span>
+    <span class="q-bankname">${escapeHtml(bank.section)} ${escapeHtml(bank.name)}${source}</span>`;
   if(aiConfigured) meta += `<button class="q-ask" onclick="aiAskCurrent()">问 AI</button>`;
   const favorite = !!state.favs[q.k];
   meta += `<button class="q-fav ${favorite?"on":""}" onclick="toggleFav('${q.k}')" aria-label="收藏本题" aria-pressed="${favorite}">${favorite?"★":"☆"}</button>`;
@@ -426,8 +443,9 @@ function renderSavedFeedback(q, answer){
 }
 
 function analysisHtml(q){
-  const analysis = q.an?.trim() || q.note?.trim();
-  return analysis ? `<div class="fb-analysis"><strong class="fb-analysis-title">本题解析</strong>${renderText(analysis)}</div>` : "";
+  const details = q.an?.trim() || q.note?.trim();
+  const title = q.page && !q.an ? "核对提示" : "本题解析";
+  return details ? `<div class="fb-analysis"><strong class="fb-analysis-title">${title}</strong>${renderText(details)}</div>` : "";
 }
 
 function feedbackHtml(q, correct){
@@ -574,7 +592,7 @@ function revealFill(q, silent){
   q = q || item.q;
   const area = document.querySelector(".fill-reveal");
   if(area){
-    const canSelfMark = state.scoring==="instant" && currentRound().graded[q.k]==null;
+    const canSelfMark = q.a!=null && state.scoring==="instant" && currentRound().graded[q.k]==null;
     area.innerHTML = canSelfMark ? `<div class="selfmark">
       <button class="btn-outline" style="border-color:var(--correct);color:var(--correct)" onclick="selfMark(true)">✓ 我答对了</button>
       <button class="btn-outline" style="border-color:var(--wrong);color:var(--wrong)" onclick="selfMark(false)">✗ 我答错了</button>
@@ -583,8 +601,8 @@ function revealFill(q, silent){
   const fb = document.getElementById("feedback");
   fb.className = "feedback show ok";
   const [srcLabel, srcCls] = SRC_LABEL[q.src]||SRC_LABEL.unknown;
-  let h = `<div class="fb-line1">📖 参考答案 <span class="fb-src ${srcCls}">${srcLabel}</span></div>
-    <div class="fb-answer"><b>${renderText(answerToText(q))}</b></div>`;
+  let h = `<div class="fb-line1">📖 ${q.a==null ? "参考信息" : "参考答案"} <span class="fb-src ${srcCls}">${srcLabel}</span></div>`;
+  if(q.a!=null) h += `<div class="fb-answer"><b>${renderText(answerToText(q))}</b></div>`;
   if(q.my && q.wrong){
     const myText = Array.isArray(q.my)? q.my.join("；") : q.my;
     h += `<div class="fb-my">你在学习通的答案：${escapeHtml(myText)}（被判错）</div>`;
@@ -612,7 +630,7 @@ function updateSubmitBtn(){
   btn.hidden = state.scoring!=="batch" || !state.list.length;
   if(btn.hidden) return;
   const answered = state.list.filter(({bankIdx,qIdx})=>{
-    const a=state.answers[QUIZ_BANKS[bankIdx].questions[qIdx].k]; return Array.isArray(a)? a.some(x=>x && String(x).trim()) : a!=null;
+    const a=state.answers[activeBanks[bankIdx].questions[qIdx].k]; return Array.isArray(a)? a.some(x=>x && String(x).trim()) : a!=null;
   }).length;
   btn.textContent = state.batchSubmitted ? "已提交" : `提交整组判分（已答 ${answered} 题）`;
   btn.disabled = state.batchSubmitted;
@@ -621,7 +639,7 @@ function submitAll(){
   if(state.batchSubmitted || !state.list.length) return;
   let right=0, total=0, skipped=0;
   state.list.forEach(it=>{
-    const q = QUIZ_BANKS[it.bankIdx].questions[it.qIdx];
+    const q = activeBanks[it.bankIdx].questions[it.qIdx];
     if(!canAutoGrade(q)){ skipped++; return; }
     total++;
     const ans = state.answers[q.k];
@@ -671,7 +689,7 @@ function renderStats(){
   document.getElementById("statOverall").textContent = t? Math.round(c/t*100)+"%" : "-";
   document.getElementById("statTotal").textContent = t;
   document.getElementById("statWrongCount").textContent = Object.keys(state.wrongBook).length;
-  const total = QUIZ_BANKS.reduce((s,b)=>s+b.questions.length,0);
+  const total = activeBanks.reduce((s,b)=>s+b.questions.length,0);
   const done = Object.keys(state.records).length;
   const pct = total? Math.round(done/total*1000)/10:0;
   document.getElementById("progressBar").style.width = pct+"%";
@@ -682,7 +700,7 @@ function renderStats(){
   // 各题库正确率
   const bs = document.getElementById("bankStats");
   let html = "";
-  QUIZ_BANKS.forEach((b)=>{
+  activeBanks.forEach((b)=>{
     let bt=0, bc=0;
     b.questions.forEach(q=>{
       const r = state.records[q.k];
@@ -698,7 +716,7 @@ function renderWrongList(){
   if(!keys.length){ el.innerHTML = `<p class="side-empty">答错的题会自动收录在这里。</p>`; return; }
   el.innerHTML = keys.slice(0,30).map(k=>{
     const f = findQuestion(k); if(!f) return "";
-    const bank = QUIZ_BANKS[f.bankIdx];
+    const bank = activeBanks[f.bankIdx];
     const stemText = f.q.s.replace(/!\[\]\([^)]+\)/g,"[图]").slice(0,26);
     return `<button class="wrong-item" onclick="jumpTo('${k}')">${escapeHtml(bank.section)} · ${escapeHtml(stemText)}…</button>`;
   }).join("");
@@ -841,12 +859,12 @@ function showModal(title, msg, onConfirm, requireResetText=false){
 function closeModal(){ document.getElementById("modalOverlay").classList.remove("show"); }
 function confirmReset(kind){
   if(kind==="progress"){
-    showModal("重置全部进度", "将清空所有答题记录、各题库正确率和位置，错题本与收藏保留。确定吗？", ()=>{
+    showModal("重置全部进度", "将清空当前板块的答题记录、各题组正确率和位置，错题本与收藏保留。确定吗？", ()=>{
       state.records = {}; state.positions = {}; state.rounds = {}; buildList();
       saveState(); renderAll(); showToast("进度已重置");
     });
   }else{
-    showModal("重置错题本（1/2）", `将清空本站记录的 ${Object.keys(state.wrongBook).length} 道历史错题，并将所有练习恢复为未作答，包括已交卷的整组练习。答题统计和收藏会保留。继续吗？`, ()=>{
+    showModal("重置错题本（1/2）", `将清空当前板块的 ${Object.keys(state.wrongBook).length} 道历史错题，并将该板块的练习恢复为未作答，包括已交卷的整组练习。答题统计和收藏会保留。继续吗？`, ()=>{
       showModal("最后确认（2/2）", "请输入“重置”并确认。清空后会重新记录今后答错的题。", ()=>{
         state.wrongBook = {};
         state.rounds = {};
@@ -1165,10 +1183,11 @@ function aiStripMd(s, imgs){
 function aiCurrentContext(){
   const item = cur();
   if(!item) return null;
-  const q = QUIZ_BANKS[item.bankIdx].questions[item.qIdx];
-  const bank = QUIZ_BANKS[item.bankIdx];
+  const q = activeBanks[item.bankIdx].questions[item.qIdx];
+  const bank = activeBanks[item.bankIdx];
   const imgs = [];
-  let t = `【当前题目】${bank.section} ${bank.name} 第${q.k.split("#")[1]}题（${TYPE_LABEL[q.t]}）\n题干：${aiStripMd(q.s, imgs)}`;
+  const number = q.no ?? q.k.split("#")[1] ?? item.qIdx+1;
+  let t = `【当前题目】${bank.section} ${bank.name} 第${number}题（${q.label || TYPE_LABEL[q.t]}）\n题干：${aiStripMd(q.s, imgs)}`;
   if(q.o) t += "\n选项：" + Object.entries(q.o).map(([k,v])=>`${k}. ${aiStripMd(v, imgs)}`).join("；");
   t += "\n题库标注答案：" + (q.a==null ? "未知" : (Array.isArray(q.a) ? q.a.join("；") : q.a));
   if(q.an) t += "\n题库官方解析：" + aiStripMd(q.an, null);
@@ -1181,7 +1200,7 @@ function aiRetrieve(query){
   const grams = new Set();
   for(let i=0;i<q.length-1;i++){ const g=q.slice(i,i+2); if(!/\s/.test(g)) grams.add(g); }
   const scored = [];
-  QUIZ_BANKS.forEach(b=>b.questions.forEach(qq=>{
+  activeBanks.forEach(b=>b.questions.forEach(qq=>{
     // 检索范围包含题干、选项、备注和官方解析——解析里往往有老师给的关键结论
     const text = (qq.s+" "+Object.values(qq.o||{}).join(" ")+" "+(qq.note||"")+" "+(qq.an||""))
       .replace(/!\[\]\([^)]+\)/g," ").toLowerCase();
@@ -1337,6 +1356,13 @@ document.getElementById("aiLockPwd").addEventListener("keydown", (e)=>{
 
 /* ═══════════════ 渲染入口 ═══════════════ */
 function renderAll(){
+  for(const [id,module] of [["moduleFocus","focus"],["moduleSupplement","supplement"]]){
+    const button = document.getElementById(id);
+    button.classList.toggle("active",activeModule===module);
+    button.setAttribute("aria-pressed",activeModule===module);
+  }
+  const total = activeBanks.reduce((sum,bank)=>sum+bank.questions.length,0);
+  document.getElementById("bankSummary").textContent = `${activeChapters.size} 个章节 · ${activeBanks.length} 组练习 · ${total} 道题`;
   for(const [id,mode] of [["navSingle","single"],["navAll","all"],["navWrong","wrong"],["navFav","fav"]]){
     const button = document.getElementById(id);
     button.classList.toggle("active", state.mode===mode);
@@ -1351,11 +1377,9 @@ function renderAll(){
 }
 
 function init(){
-  loadState();
-  renderBankSelect();
-  buildList();
-  const total = QUIZ_BANKS.reduce((sum,bank)=>sum+bank.questions.length,0);
-  document.getElementById("bankSummary").textContent = `${CHAPTERS.size} 个章节 · ${QUIZ_BANKS.length} 组练习 · ${total} 道题`;
+  let module = "focus";
+  try{ if(localStorage.getItem(MODULE_KEY)==="supplement") module = "supplement"; }catch(e){}
+  loadBankModule(module);
   startMath();
   if(aiConfigured) aiRestoreSession();
   else{

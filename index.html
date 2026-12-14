@@ -13,7 +13,7 @@
   <div class="topbar-inner">
     <div class="logo"><span class="logo-mark" aria-hidden="true"></span>基础医学刷题网</div>
     <nav class="nav" aria-label="练习模式">
-      <button id="navSingle" class="active" onclick="switchMode('single')">单一题库</button>
+      <button id="navSingle" class="active" onclick="switchMode('single')">按章节练习</button>
       <button id="navAll" onclick="switchMode('all')">全部乱序</button>
       <button id="navWrong" onclick="switchMode('wrong')">错题练习</button>
       <button id="navFav" onclick="switchMode('fav')">收藏夹</button>
@@ -37,13 +37,18 @@
     </div>
   </section>
 
+  <nav class="bank-modules" aria-label="题库板块">
+    <button id="moduleFocus" class="active" type="button" aria-pressed="true" onclick="switchBankModule('focus')">重点题库</button>
+    <button id="moduleSupplement" type="button" aria-pressed="false" onclick="switchBankModule('supplement')">补充题库</button>
+  </nav>
+
   <div class="study-layout">
     <div class="practice">
       <section class="card mode-bar" id="modeBar" aria-labelledby="modeHeading">
-        <h2 id="modeHeading">选择题库</h2>
+        <h2 id="modeHeading">选择章节和题组</h2>
         <div class="chapter-filter" id="chapterFilter" aria-label="章节筛选"></div>
         <select id="chapterSelect" aria-label="选择章节" onchange="setChapter(this.value)"></select>
-        <select id="bankSelect" aria-label="选择题库" onchange="onBankChange()"></select>
+        <select id="bankSelect" aria-label="选择题组" onchange="onBankChange()"></select>
       </section>
 
       <div class="practice-tools">
@@ -98,13 +103,13 @@
         <div id="wrongList"></div>
       </section>
       <details class="card side-detail">
-        <summary>各题库正确率</summary>
+        <summary>各题组正确率</summary>
         <div id="bankStats"></div>
       </details>
       <details class="card side-detail">
         <summary>练习设置</summary>
         <button class="settings-btn" onclick="confirmReset('progress')">重置全部进度</button>
-        <button class="settings-btn danger" onclick="confirmReset('wrong')">重置本站错题本</button>
+        <button class="settings-btn danger" onclick="confirmReset('wrong')">清空本板块错题本</button>
       </details>
     </aside>
   </div>
@@ -181,6 +186,7 @@
 <script src="js/vendor/auto-render.min.js"></script>
 <script src="js/ai-config.js"></script>
 <script src="js/data.js"></script>
+<script src="js/supplement.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

@@ -44,6 +44,10 @@ img.qimg{max-width:100%;vertical-align:middle;border-radius:4px}
 .progress-bar-outer{height:6px;margin-top:9px;background:#54826e;border-radius:8px;overflow:hidden}
 .progress-bar-inner{width:0;height:100%;background:#bce8c6;border-radius:8px;transition:width .25s ease}
 .progress-label{margin-top:5px;color:#d7eadc;font-size:12px}
+.bank-modules{display:flex;gap:4px;margin-bottom:14px;padding:4px;width:max-content;max-width:100%;border-radius:12px;background:#e8eee6;border:1px solid var(--border)}
+.bank-modules button{min-height:38px;padding:5px 18px;border:0;border-radius:8px;background:transparent;color:var(--text-sub);cursor:pointer;font-size:14px;font-weight:650}
+.bank-modules button:hover{color:var(--accent-h)}
+.bank-modules button.active{background:var(--cover);color:#fff}
 .study-layout{display:grid;grid-template-columns:minmax(0,1fr) 286px;align-items:start;gap:20px}
 .practice{display:grid;gap:12px;min-width:0}
 .card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-lg);box-shadow:var(--shadow-sm)}
@@ -298,6 +302,8 @@ body.ai-docked .ai-fab{display:none}
   .progress-bar-outer{height:4px;margin-top:4px}
   .progress-label{margin-top:2px;font-size:11px}
   .study-layout{gap:12px}
+  .bank-modules{width:100%;margin-bottom:11px}
+  .bank-modules button{flex:1;min-width:0}
   .practice{gap:9px}
   .mode-bar{grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:7px;padding:10px 12px;border-radius:14px}
   .mode-bar h2{grid-column:1 / -1;font-size:13px}
