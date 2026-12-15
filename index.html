@@ -37,10 +37,13 @@
     </div>
   </section>
 
-  <nav class="bank-modules" aria-label="题库板块">
-    <button id="moduleFocus" class="active" type="button" aria-pressed="true" onclick="switchBankModule('focus')">重点题库</button>
-    <button id="moduleSupplement" type="button" aria-pressed="false" onclick="switchBankModule('supplement')">补充题库</button>
-  </nav>
+  <div class="bank-controls">
+    <nav class="bank-modules" aria-label="题库板块">
+      <button id="moduleFocus" class="active" type="button" aria-pressed="true" onclick="switchBankModule('focus')">重点题库</button>
+      <button id="moduleSupplement" type="button" aria-pressed="false" onclick="switchBankModule('supplement')">补充题库</button>
+    </nav>
+    <button id="accountButton" class="btn-outline" type="button" aria-haspopup="dialog" hidden>登录同步</button>
+  </div>
 
   <div class="study-layout">
     <div class="practice">
@@ -93,7 +96,7 @@
           <div><dt>总正确率</dt><dd id="statOverall">–</dd></div>
           <div><dt>总答题数</dt><dd id="statTotal">0</dd></div>
         </dl>
-        <p class="storage-note">进度和收藏保存在当前浏览器</p>
+        <p id="storageNote" class="storage-note">进度和收藏保存在当前浏览器</p>
       </section>
       <section class="card wrong-card" aria-labelledby="wrongTitle">
         <div class="side-heading">
@@ -171,6 +174,39 @@
 
 <div class="toast" id="toast"></div>
 
+<dialog id="accountDialog" class="account-dialog" aria-labelledby="accountTitle">
+  <form method="dialog" class="account-heading">
+    <h2 id="accountTitle">账号与同步</h2>
+    <button type="submit" class="btn-outline" aria-label="关闭">关闭</button>
+  </form>
+  <form id="accountForm" class="account-form">
+    <p id="accountHint">在手机和电脑上用同一个账号登录，接着上次的进度练习。</p>
+    <label>用户名
+      <input id="accountName" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false"
+        placeholder="2–24 位中文、字母、数字或下划线" maxlength="24" required>
+    </label>
+    <label>密码
+      <input id="accountPassword" name="password" type="password" autocomplete="current-password" placeholder="至少 8 位" minlength="8" required>
+    </label>
+    <label id="accountConfirmField" hidden>确认密码
+      <input id="accountConfirm" name="confirm" type="password" autocomplete="new-password" placeholder="再输入一次密码" disabled>
+    </label>
+    <div class="account-actions">
+      <button id="accountSubmit" class="btn-primary" type="submit">登录</button>
+      <button id="accountSwitch" class="btn-outline" type="button">注册新账号</button>
+    </div>
+  </form>
+  <div id="accountDetails" hidden>
+    <p id="accountIdentity"></p>
+    <div class="account-actions">
+      <button id="accountRefresh" class="btn-primary" type="button">立即同步</button>
+      <button id="accountImport" class="btn-outline" type="button" hidden>导入本机游客进度</button>
+      <button id="accountSignOut" class="btn-outline" type="button">退出登录</button>
+    </div>
+  </div>
+  <p id="accountStatus" role="status" aria-live="polite"></p>
+</dialog>
+
 <div class="modal-overlay" id="modalOverlay">
   <div class="modal-box">
     <h3 id="modalTitle"></h3>
@@ -187,6 +223,8 @@
 <script src="js/ai-config.js"></script>
 <script src="js/data.js"></script>
 <script src="js/supplement.js"></script>
+<script src="js/sync-config.js"></script>
+<script src="js/study-sync.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

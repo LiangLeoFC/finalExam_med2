@@ -9,6 +9,9 @@ const BANK_MODULES = {
   supplement:{banks:SUPPLEMENTAL_BANKS,storage:"med2_supplement_v1"}
 };
 const MODULE_KEY = "med2_bank_module";
+const studySync = createStudySync({
+  focus:BANK_MODULES.focus.storage, supplement:BANK_MODULES.supplement.storage
+}, MODULE_KEY, restoreStudy);
 let activeModule = "focus", activeBanks, activeChapters, state;
 const TYPE_LABEL = {single:"单选", multiple:"多选", judge:"判断", fill:"填空", essay:"简答"};
 const SRC_LABEL = {official:["官方答案","fb-src-verified"], verified:["答案已验证","fb-src-verified"],
@@ -24,7 +27,7 @@ function loadBankModule(module){
   activeChapters = new Map(activeBanks.map(bank=>[bank.chapter, bank.chapterName || bank.chapter]));
   state = {
     mode:"single", chapter:"all", bankIndex:0, scoring:"instant",
-    positions:{}, allOrder:null, records:{}, wrongBook:{}, favs:{}, list:[], pos:0, rounds:{},
+    positions:{}, reviewKeys:{}, allOrder:null, records:{}, wrongBook:{}, favs:{}, list:[], pos:0, rounds:{},
     get answers(){ return currentRound().answers; },
     get batchSubmitted(){ return !!currentRound().result; }
   };
@@ -38,7 +41,7 @@ function switchBankModule(module){
   saveState();
   stopAutoAdvance();
   loadBankModule(module);
-  try{ localStorage.setItem(MODULE_KEY,module); }catch(e){}
+  studySync.saveModule(module);
   renderAll();
 }
 
@@ -47,23 +50,27 @@ function groupKey(){
 }
 function roundKey(){ return groupKey()+"_"+state.scoring; }
 function currentRound(){
-  return state.rounds[roundKey()] ??= {answers:{}, graded:{}};
+  const round = state.rounds[roundKey()] ??= {};
+  round.answers ??= {};
+  round.graded ??= {};
+  return round;
 }
 function saveState(){
   const s = {mode:state.mode, chapter:state.chapter, bankIndex:state.bankIndex, scoring:state.scoring,
-    rounds:state.rounds, positions:state.positions, allOrder:state.allOrder, records:state.records,
+    rounds:state.rounds, positions:state.positions, reviewKeys:state.reviewKeys,
+    allOrder:state.allOrder, records:state.records,
     wrongBookVersion:2, wrongBook:state.wrongBook, favs:state.favs};
-  try{ localStorage.setItem(BANK_MODULES[activeModule].storage,JSON.stringify(s)); }catch(e){}
+  studySync.saveBank(activeModule, s);
 }
 function loadState(){
   try{
-    const raw = localStorage.getItem(BANK_MODULES[activeModule].storage);
-    if(!raw) return;
-    const s = JSON.parse(raw);
+    const s = studySync.getBank(activeModule);
+    if(!s) return;
     if(["single","all","wrong","fav"].includes(s.mode)) state.mode = s.mode;
     if(activeChapters.has(s.chapter)) state.chapter = s.chapter;
     if(["instant","batch"].includes(s.scoring)) state.scoring = s.scoring;
     if(s.positions && typeof s.positions==="object") state.positions = s.positions;
+    if(s.reviewKeys && typeof s.reviewKeys==="object") state.reviewKeys = s.reviewKeys;
     if(Array.isArray(s.allOrder)) state.allOrder = s.allOrder;
     if(s.records && typeof s.records==="object") state.records = s.records;
     if(s.wrongBook && typeof s.wrongBook==="object") state.wrongBook = s.wrongBook;
@@ -189,7 +196,13 @@ function buildList(){
   // 位置恢复
   const posKey = roundKey();
   let pos = state.positions[posKey] ?? state.positions[groupKey()] ?? 0;
-  if(pos >= state.list.length) pos = 0;
+  // PostgreSQL may return favorite and wrong-book keys in a different order.
+  const savedKey = state.reviewKeys[posKey];
+  if(savedKey){
+    const index = state.list.findIndex(({bankIdx,qIdx})=>activeBanks[bankIdx]?.questions[qIdx]?.k===savedKey);
+    if(index>=0) pos = index;
+  }
+  if(!Number.isInteger(pos) || pos<0 || pos >= state.list.length) pos = 0;
   state.pos = pos;
 
 }
@@ -657,7 +670,7 @@ function submitAll(){
     markAnsweredSilent(q, correct, Array.isArray(ans) ? ans.some(v=>String(v ?? "").trim()) : ans!=null && ans!=="");
   });
   currentRound().result = {right,total,skipped};
-  currentRound().list = state.list.slice();
+  currentRound().list = state.list.map(({bankIdx,qIdx})=>({bankIdx,qIdx}));
   state.pos = 0;
   savePosition(); renderStats(); renderWrongList();
   renderQuestion();
@@ -803,6 +816,11 @@ function scrollToReview(){
 function savePosition(){
   const posKey = roundKey();
   state.positions[posKey]=state.pos;
+  if(state.mode==="wrong" || state.mode==="fav"){
+    const item = cur();
+    if(item) state.reviewKeys[posKey]=item.q.k;
+    else delete state.reviewKeys[posKey];
+  }
   saveState();
 }
 function moveQuestion(offset){
@@ -860,7 +878,7 @@ function closeModal(){ document.getElementById("modalOverlay").classList.remove(
 function confirmReset(kind){
   if(kind==="progress"){
     showModal("重置全部进度", "将清空当前板块的答题记录、各题组正确率和位置，错题本与收藏保留。确定吗？", ()=>{
-      state.records = {}; state.positions = {}; state.rounds = {}; buildList();
+      state.records = {}; state.positions = {}; state.reviewKeys = {}; state.rounds = {}; buildList();
       saveState(); renderAll(); showToast("进度已重置");
     });
   }else{
@@ -869,6 +887,7 @@ function confirmReset(kind){
         state.wrongBook = {};
         state.rounds = {};
         state.positions = {};
+        state.reviewKeys = {};
         buildList();
         saveState(); renderAll(); showToast("已清空错题本，所有练习均可重新作答");
       }, true);
@@ -1376,19 +1395,23 @@ function renderAll(){
   renderWrongList();
 }
 
+function restoreStudy(){
+  stopAutoAdvance();
+  loadBankModule(studySync.getModule()==="supplement" ? "supplement" : "focus");
+  renderAll();
+}
+
 function init(){
-  let module = "focus";
-  try{ if(localStorage.getItem(MODULE_KEY)==="supplement") module = "supplement"; }catch(e){}
-  loadBankModule(module);
+  restoreStudy();
   startMath();
   if(aiConfigured) aiRestoreSession();
   else{
     document.getElementById("aiSettingsButton").hidden = true;
     document.getElementById("aiInput").parentElement.style.display = "none";
   }
-  renderAll();
   aiRenderWelcome();
   aiRefreshLockUI();
+  studySync.start();
   // 恢复面板停靠状态（刷新后保持打开）
   let wasOpen = false;
   try{ wasOpen = localStorage.getItem(AI_OPEN_KEY)==="1"; }catch(e){}
